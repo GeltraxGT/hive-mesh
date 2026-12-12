@@ -204,13 +204,14 @@ The root is a Merkle-style hash over the sorted asset IDs:
 2. While more than one value remains, pair adjacent values
    `(left, right)` and replace each pair with
    `hex( SHA-256( bytes.fromhex(left) || bytes.fromhex(right) ) )`.
-   If the count is odd, the final unpaired value is promoted unchanged
-   to the next level.
+   If the count is odd, the final unpaired value is duplicated and
+   paired with itself. Leaves are a sorted multiset: identical content
+   at two paths contributes two leaves.
 3. The single remaining value is the root. A one-asset site's root is
    that asset's ID. An empty site's root is `content_id(b"")`, the
    SHA-256 of the empty string.
 
-The root commits to the exact set of asset contents. Two manifests
+The root commits to the exact multiset of asset contents. Two manifests
 with the same root describe byte-identical sites (up to hash
 collisions), so the root is the one value a visitor needs from a
 trusted channel — a bookmark, a printed QR code, a signed post — to
@@ -282,7 +283,7 @@ with epsilon exploration:
   peers discoverable and prevents early winners from locking in all
   traffic forever.
 - Otherwise choose with probability proportional to
-  `score / latency_ms`, favouring peers that have proven reliable and
+  `score / (latency_ms + 5)`, favouring peers that have proven reliable and
   are quick to answer.
 
 Selection MUST consider only peers that are online and advertise the
@@ -388,21 +389,21 @@ until it is re-proven.
 Each peer maintains a score for each other peer it interacts with. The
 score is a bounded reputation value:
 
-- Scores start at 1.0 and are bounded to [0.1, 2.0]. The floor keeps a
+- Scores start at 1.0 and are bounded to [0.05, 2.0]. The floor keeps a
   peer recoverable (it can still be explored, Section 5.2); the ceiling
   keeps any single peer from dominating routing.
 - On a successful, verified chunk delivery, the score increases, with
   a larger increase for lower observed latency:
-  `score = min(2.0, score + 0.05 + 0.05 * max(0, 1 - latency_ms / 500))`.
+  `score = min(2.0, score + 0.1 * 50 / (50 + latency_ms))`.
 - On a failure — timeout, refusal, disconnect mid-transfer, or bytes
   that fail hash verification — the score decreases multiplicatively:
-  `score = max(0.1, score * 0.7)`. Multiplicative decay means repeated
+  `score = max(0.05, score * 0.7)`. Multiplicative decay means repeated
   failures sink a peer quickly, while a single failure after a long
   good history is survivable.
 
 Exact constants are a local tuning matter; the invariants are not:
 success MUST raise the score, failure MUST lower it, and the score MUST
-stay bounded. Selection weight is `score / latency_ms` (Section 5.2),
+stay bounded. Selection weight is `score / (latency_ms + 5)` (Section 5.2),
 so score and speed jointly decide routing.
 
 Scores are deliberately *not* gossiped as facts. A score is one peer's
