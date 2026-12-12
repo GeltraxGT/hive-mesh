@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hive Mesh — visitors relay for each other (simulation)</title>
+<meta name="description" content="Interactive simulation of the Hive Mesh protocol: browsers cache content-addressed chunks and serve them to other visitors, so the site survives origin death. Programmatic peers, real protocol rules; not real WebRTC.">
+<link rel="stylesheet" href="hive.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap">
+    <p class="eyebrow">Hive Mesh · protocol demo</p>
+    <h1>Visitors relay for each other.</h1>
+    <p class="lede">
+      Every asset of this site is split into content-addressed chunks. Visitors
+      cache the chunks they download and serve them to later visitors — so when
+      the origin server dies, the site keeps serving from the mesh.
+    </p>
+    <p class="sim-label" id="simulation-label">
+      <strong>Simulation</strong> — programmatic peers, real protocol rules.
+      Not real WebRTC: no browsers are actually connected here. See
+      <span class="mono">SPEC.md</span> for the protocol and its honest limits.
+    </p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="panel" aria-labelledby="mesh-heading">
+    <div class="panel-head">
+      <h2 id="mesh-heading">The mesh, live</h2>
+      <p class="origin-status" id="origin-status" role="status">
+        Origin: <strong>ONLINE</strong> — fallback for chunks no peer holds yet.
+      </p>
+    </div>
+
+    <div class="controls" role="group" aria-label="Simulation controls">
+      <button type="button" id="kill-origin" class="btn btn-danger">
+        Kill Origin
+      </button>
+      <button type="button" id="pause-toggle" class="btn" aria-pressed="false">
+        Pause requests
+      </button>
+      <button type="button" id="reset" class="btn">
+        Reset simulation
+      </button>
+    </div>
+
+    <div class="stage" id="stage">
+      <p class="loading" id="loading-state">
+        Loading simulation… building the manifest, chunking assets, and
+        seating the first peers. If this message stays, JavaScript is
+        disabled or failed to load — the protocol itself is described in
+        <span class="mono">SPEC.md</span>.
+      </p>
+      <canvas id="mesh-canvas" width="960" height="540" role="img"
+        aria-label="Animated diagram of the simulated mesh: one origin server and fourteen peer visitors. Lines show chunk requests travelling between peers; each peer is labelled with how many chunks it caches. The same events are listed as text in the event log below."></canvas>
+    </div>
+
+    <ul class="legend" aria-label="Diagram legend">
+      <li><span class="swatch swatch-origin" aria-hidden="true"></span>
+        Origin server (holds every chunk)</li>
+      <li><span class="swatch swatch-peer" aria-hidden="true"></span>
+        Peer visitor (number = chunks cached)</li>
+      <li><span class="swatch swatch-offline" aria-hidden="true"></span>
+        Offline — marked ✕ and labelled, not colour alone</li>
+      <li><span class="swatch swatch-packet" aria-hidden="true"></span>
+        Chunk in flight (request out, verified chunk back)</li>
+    </ul>
+  </section>
+
+  <section class="panel" aria-labelledby="stats-heading">
+    <h2 id="stats-heading">What the mesh is saving</h2>
+    <dl class="stats">
+      <div class="stat">
+        <dt>Origin load saved</dt>
+        <dd id="stat-origin-saved">—</dd>
+        <p class="stat-note">Share of chunk bytes served by peers instead of
+          the origin, versus an all-origin baseline.</p>
+      </div>
+      <div class="stat">
+        <dt>Availability</dt>
+        <dd id="stat-availability">—</dd>
+        <p class="stat-note" id="stat-availability-note">Requests fulfilled
+          in full. After the kill, this counts only post-kill requests.</p>
+      </div>
+      <div class="stat">
+        <dt>Peer hits</dt>
+        <dd id="stat-peer-hits">—</dd>
+        <p class="stat-note">Chunk fetches served by a peer rather than the
+          origin (hit rate in brackets).</p>
+      </div>
+      <div class="stat">
+        <dt>Requests</dt>
+        <dd id="stat-requests">—</dd>
+        <p class="stat-note" id="stat-requests-note">Asset requests issued by
+          simulated visitors so far.</p>
+      </div>
+      <div class="stat">
+        <dt>Mean latency</dt>
+        <dd id="stat-mean-latency">—</dd>
+        <p class="stat-note">Modelled fetch latency per asset. Peer fetches
+          are modelled faster than origin fetches; see SPEC §5.3.</p>
+      </div>
+      <div class="stat">
+        <dt>Chunks replicated</dt>
+        <dd id="stat-replication">—</dd>
+        <p class="stat-note">Distinct chunks held by at least two peers —
+          the replication that decides survival after the kill.</p>
+      </div>
+    </dl>
+  </section>
+
+  <section class="panel" aria-labelledby="log-heading">
+    <h2 id="log-heading">Event log</h2>
+    <p class="panel-note">
+      The same story as the diagram, in text: requests, peer hits, origin
+      fallbacks, proof-of-possession audits, churn, and failures.
+    </p>
+    <!-- aria-live off: entries arrive about once a second and would flood a
+         screen reader; the origin status above uses role="status" for the
+         one announcement that matters, and this log is readable on demand. -->
+    <ol class="event-log" id="event-log" aria-live="off" aria-label="Simulation events, newest first"></ol>
+  </section>
+
+  <section class="panel" aria-labelledby="how-heading">
+    <h2 id="how-heading">How it works</h2>
+    <ol class="steps">
+      <li>
+        <h3>1 · Chunk and name by content</h3>
+        <p>Each asset is split into 16&nbsp;KiB chunks. A chunk's name is the
+          SHA-256 hash of its bytes, so anyone can verify any chunk from any
+          source. Poisoned bytes simply fail the hash check and are discarded.</p>
+      </li>
+      <li>
+        <h3>2 · One manifest, one root</h3>
+        <p>A manifest lists every asset and its chunk IDs, anchored by a
+          Merkle-style root hash over the whole site. Trust one root hash,
+          verify everything else.</p>
+      </li>
+      <li>
+        <h3>3 · Fetch from peers, cache, relay</h3>
+        <p>A visitor fetches missing chunks from holder peers when possible,
+          falling back to the origin only when no peer has them — then caches
+          what it fetched and serves it onward. Every download creates a new
+          source.</p>
+      </li>
+      <li>
+        <h3>4 · Audit and score</h3>
+        <p>Proof-of-possession challenges check that peers really hold the
+          chunks they advertise. Scores rise for fast, verified deliveries
+          and fall for failures, and routing follows the scores.</p>
+      </li>
+      <li>
+        <h3>5 · Kill the origin</h3>
+        <p>Press <strong>Kill Origin</strong>. Nothing about routing changes —
+          the fallback just stops answering — and the site keeps serving from
+          whatever the mesh collectively holds. A chunk held by nobody is the
+          only way an asset fails.</p>
+      </li>
+    </ol>
+    <p class="honest-limits">
+      <strong>Honest limits:</strong> this page simulates the protocol with
+      programmatic peers; it is not real WebRTC, does no NAT traversal, and
+      its latencies are modelled, not measured. Sybil and eclipse attacks are
+      analysed in the spec, not solved, and peers necessarily see which
+      chunks are requested — Hive Mesh is for public content. Full detail in
+      <span class="mono">SPEC.md</span> §9–§11.
+    </p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>Hive Mesh — an experimental protocol and simulation. Programmatic
+      peers, real protocol rules; not real WebRTC.</p>
+  </div>
+</footer>
+
+<noscript>
+  <div class="wrap"><p class="noscript-note">This demo needs JavaScript to run
+    the simulation. The protocol it simulates is fully described in
+    SPEC.md in the repository.</p></div>
+</noscript>
+
+<script src="hive.js"></script>
+</body>
+</html>
